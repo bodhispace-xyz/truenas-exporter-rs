@@ -279,6 +279,31 @@ pub struct NfsClient {
     pub info: NfsClientInfo,
 }
 
+/// NFSv3 entries may come from rmtab rather than the NFSv4 session table.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Nfs3ClientEntry {
+    Session(NfsClient),
+    Rmtab { ip: String },
+}
+
+impl From<Nfs3ClientEntry> for NfsClient {
+    fn from(entry: Nfs3ClientEntry) -> Self {
+        match entry {
+            Nfs3ClientEntry::Session(client) => client,
+            Nfs3ClientEntry::Rmtab { ip } => Self {
+                id: ip.clone(),
+                info: NfsClientInfo {
+                    address: ip,
+                    name: String::new(),
+                    status: String::new(),
+                    seconds_since_renew: 0,
+                },
+            },
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct NfsClientInfo {
     #[serde(default)]
