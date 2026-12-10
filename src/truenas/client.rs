@@ -189,8 +189,18 @@ impl TrueNasClient {
             .await
     }
 
-    /// Query active NFSv3 clients with per-client detail
+    /// Query NFSv3 clients. For rmtab entries, the IP is the client ID and
+    /// session-only fields have their default values.
     pub async fn query_nfs3_clients(&self) -> Result<Vec<NfsClient>> {
+        Ok(self
+            .query_nfs3_client_entries()
+            .await?
+            .into_iter()
+            .map(NfsClient::from)
+            .collect())
+    }
+
+    pub(crate) async fn query_nfs3_client_entries(&self) -> Result<Vec<Nfs3ClientEntry>> {
         self.execute_query("nfs.get_nfs3_clients", Some(serde_json::json!([])))
             .await
     }

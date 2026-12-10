@@ -1,11 +1,26 @@
 use super::{CollectionContext, CollectionResult, CollectionStatus};
+use crate::metrics::MetricsCollector;
+use crate::truenas::types::{Nfs3ClientEntry, NfsClientInfo};
 use tracing::{info, warn};
+
+fn emit_session(info: &NfsClientInfo, version: &str, metrics: &MetricsCollector) {
+    let address = info.address.as_str();
+    let name = info.name.as_str();
+    metrics
+        .nfs_client_info
+        .with_label_values(&[address, name, version, info.status.as_str()])
+        .set(1);
+    metrics
+        .nfs_client_seconds_since_renew
+        .with_label_values(&[address, name, version])
+        .set(info.seconds_since_renew as f64);
+}
 
 pub async fn collect_nfs_metrics(ctx: &CollectionContext<'_>) -> CollectionResult {
     let (count_res, v4_res, v3_res) = tokio::join!(
         ctx.client.query_nfs_client_count(),
         ctx.client.query_nfs4_clients(),
-        ctx.client.query_nfs3_clients(),
+        ctx.client.query_nfs3_client_entries(),
     );
 
     let count_ok = count_res.is_ok();
@@ -17,35 +32,32 @@ pub async fn collect_nfs_metrics(ctx: &CollectionContext<'_>) -> CollectionResul
 
     let mut total = 0usize;
 
-    let emit = |clients: Vec<crate::truenas::types::NfsClient>,
-                version: &str,
-                metrics: &crate::metrics::MetricsCollector| {
-        for c in clients {
-            let addr = c.info.address.as_str();
-            let name = c.info.name.as_str();
-            let status = c.info.status.as_str();
-            metrics
-                .nfs_client_info
-                .with_label_values(&[addr, name, version, status])
-                .set(1);
-            metrics
-                .nfs_client_seconds_since_renew
-                .with_label_values(&[addr, name, version])
-                .set(c.info.seconds_since_renew as f64);
-        }
-    };
-
     match v4_res {
         Ok(clients) => {
             total += clients.len();
-            emit(clients, "4", ctx.metrics);
+            for client in clients {
+                emit_session(&client.info, "4", ctx.metrics);
+            }
         }
         Err(e) => warn!("Failed to query NFSv4 clients: {}", e),
     }
     match v3_res {
         Ok(clients) => {
             total += clients.len();
-            emit(clients, "3", ctx.metrics);
+            for client in clients {
+                match client {
+                    Nfs3ClientEntry::Session(client) => {
+                        emit_session(&client.info, "3", ctx.metrics)
+                    }
+                    Nfs3ClientEntry::Rmtab { ip } => {
+                        // rmtab has no session status or lease renewal timestamp.
+                        ctx.metrics
+                            .nfs_client_info
+                            .with_label_values(&[&ip, "", "3", ""])
+                            .set(1);
+                    }
+                }
+            }
         }
         Err(e) => warn!("Failed to query NFSv3 clients: {}", e),
     }
